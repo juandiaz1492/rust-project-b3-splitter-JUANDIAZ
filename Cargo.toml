@@ -1,0 +1,6 @@
+[package]
+name = "rust-project-b3-splitter"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
