@@ -1,5 +1,5 @@
 use std::env;
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -84,9 +84,7 @@ fn run() -> Result<(), String> {
                 return Err(String::from("Usage: splitter unsplit <file>"));
             }
 
-            println!("Command: unsplit");
-            println!("File: {}", args[1]);
-            println!("File reconstruction is not implemented yet");
+            unsplit_file(&args[1])?;
         }
 
         _ => {
@@ -156,6 +154,83 @@ fn split_file(path: &str, chunk_size: u64) -> Result<(), String> {
     let word = if total_parts == 1 { "part" } else { "parts" };
 
     println!("File splitting completed successfully. Created {total_parts} {word}.");
+
+    Ok(())
+}
+
+fn unsplit_file(path: &str) -> Result<(), String> {
+    let file_name = match Path::new(path).file_name() {
+        Some(name) => name.to_string_lossy(),
+        None => return Err(format!("Invalid file path: {path}")),
+    };
+
+    let prefix = format!("{file_name}.part");
+    let mut parts: Vec<(u32, String)> = Vec::new();
+
+    let entries = match fs::read_dir(".") {
+        Ok(entries) => entries,
+        Err(e) => return Err(format!("Cannot read directory: {e}")),
+    };
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => return Err(format!("Cannot read entry: {e}")),
+        };
+
+        let name = entry.file_name().to_string_lossy().to_string();
+
+        if let Some(text) = name.strip_prefix(&prefix)
+            && let Some(number_text) = text.strip_suffix(".split")
+            && let Ok(number) = number_text.parse::<u32>()
+        {
+            parts.push((number, name));
+        }
+    }
+
+    parts.sort_by_key(|(number, _)| *number);
+
+    // Check that split files exist
+    if parts.is_empty() {
+        return Err(format!("No split files found for {file_name}"));
+    }
+
+    // Check the order of the parts
+    // Check that no part is missing
+    for (expected, (number, _)) in (1u32..).zip(parts.iter()) {
+        if *number != expected {
+            return Err(format!("Missing or invalid part {expected:04}"));
+        }
+    }
+
+    // Create the reconstructed file
+    let output_name = format!("copy_{file_name}");
+
+    let mut output = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&output_name)
+    {
+        Ok(file) => file,
+        Err(e) => return Err(format!("Cannot create {output_name}: {e}")),
+    };
+
+    // Join all parts in order
+    for (_, part_name) in &parts {
+        let mut part_file = match File::open(part_name) {
+            Ok(file) => file,
+            Err(e) => return Err(format!("Cannot open {part_name}: {e}")),
+        };
+
+        let copied = match io::copy(&mut part_file, &mut output) {
+            Ok(bytes) => bytes,
+            Err(e) => return Err(format!("Cannot copy {part_name}: {e}")),
+        };
+
+        println!("Joined: {part_name} ({copied} bytes)");
+    }
+
+    println!("File reconstructed successfully: {output_name}");
 
     Ok(())
 }
